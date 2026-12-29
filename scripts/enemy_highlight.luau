@@ -62,8 +62,8 @@ local range: number = saved("range", RANGES, 20)
 local colour: string = saved("colour", COLOURS, "orange")
 local edges: string = saved("edges", EDGES, "sharp")
 local strength: number = saved("strength_v2", STRENGTHS, 100)
-local linger: number = saved("linger", LINGERS, 1)
-local fade: number = saved("fade", FADES, 0.5)
+local linger: number = saved("linger", LINGERS, 0.5)
+local fade: number = saved("fade", FADES, 0.25)
 local down: string = saved("down", DOWN, "half")
 
 local people: { [string]: Person } = {}

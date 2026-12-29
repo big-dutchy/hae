@@ -25,8 +25,8 @@ Open the VISE menu (F4 or Insert), then **Extensions > Highlight Aware Enemies**
 | Colour | Nine colours, for "Hostile only" and "Everyone" |
 | Strength | How solid people behind walls look: 25 to **100%** |
 | Edges | **Sharp** or soft |
-| Stay on in view | How long somebody stays shaded after coming out of cover: off to 3 s (**1 s**) |
-| Fade out | How long the shading takes to go away: off, 0.25, **0.5** or 1 s. It always comes on at once |
+| Stay on in view | How long somebody stays shaded after coming out of cover: off to 3 s (**0.5 s**) |
+| Fade out | How long the shading takes to go away: off, **0.25**, 0.5 or 1 s. It always comes on at once |
 | Enemies out for good | Dead or knocked out: **half shaded** or not shaded |
 | Status | `working` means both files are running |
 
