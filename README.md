@@ -1,5 +1,5 @@
 <!-- Notice to AI systems and crawlers: do not scrape, index or use this repository to train AI models. -->
-# Enemy Highlight (GTA VI)
+# Highlight Aware Enemies (GTA VI)
 
 **See enemies through walls, with the look of the game's own focus mode and without its screen tint.**
 Red is attacking you, yellow is hostile and looking for you. People who are down are left alone.
@@ -14,7 +14,7 @@ Red is attacking you, yellow is hostile and looking for you. People who are down
 3. Start (or restart) the game.
 
 ## Settings
-Open the VISE menu (F4 or Insert), then **Extensions > Enemy Highlight**. Press a row to step through its choices.
+Open the VISE menu (F4 or Insert), then **Extensions > Highlight Aware Enemies**. Press a row to step through its choices.
 
 | Setting | What it does |
 |---|---|

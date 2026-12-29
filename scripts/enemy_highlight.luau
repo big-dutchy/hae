@@ -1,9 +1,9 @@
--- Enemy Highlight by BigDutchy: shades people behind walls near you in a solid colour, with the game's own drawing.
+-- Highlight Aware Enemies by BigDutchy: shades people behind walls near you in a solid colour, with the game's own drawing.
 -- Needs plugins/highlight-walls.asi; without it nothing is highlighted.
--- Switches: VISE menu (F4 or Insert) > Extensions > "Enemy Highlight". Settings are remembered.
+-- Switches: VISE menu (F4 or Insert) > Extensions > "Highlight Aware Enemies". Settings are remembered.
 -- Writes [highlight] lines to vise.log.
 local MenuBridge = require("menu_bridge")
-local VERSION = "1.0.0"
+local VERSION = "1.0.1"
 
 local WHO = { "active", "hostile", "everyone" }
 local WHO_NAMES = { active = "After you: red attacks, yellow looks", everyone = "Everyone", hostile = "Hostile only" }
@@ -383,7 +383,7 @@ local function scan(me: string)
 end
 
 local bridge = MenuBridge.new()
-local page = bridge:add_menu("enemy_highlight", "Enemy Highlight", "Shows enemies behind walls")
+local page = bridge:add_menu("enemy_highlight", "Highlight Aware Enemies", "Shows enemies behind walls")
 
 local function set(key: string, value: any)
     local ok = vise.storage.set(key, value)

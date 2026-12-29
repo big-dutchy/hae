@@ -1,4 +1,4 @@
-// Enemy Highlight by BigDutchy: the plugin half. Lets the entity mask that enemy_highlight.luau puts on people show through walls (build 1.0.2.1).
+// Highlight Aware Enemies by BigDutchy: the plugin half. Lets the entity mask that enemy_highlight.luau puts on people show through walls (build 1.0.2.1).
 // The game's tagging function takes four mask channels and a through-wall strength. The script native fills one channel
 // and always passes strength 0; this passes the channels and strength the script asks for, only while
 // enemy_highlight.luau is making the call. It can also turn on the switch focus mode uses, and leave out layers of focus
@@ -16,7 +16,7 @@
 
 namespace {
 
-constexpr char kVersion[] = "1.0.0"; // the same as VERSION in enemy_highlight.luau; release.ps1 checks
+constexpr char kVersion[] = "1.0.1"; // the same as VERSION in enemy_highlight.luau; release.ps1 checks
 constexpr uint64_t kTagger = 0x32A77F0;
 constexpr uint8_t kTaggerStart[] = {0x41, 0x57, 0x41, 0x56, 0x56, 0x57, 0x55, 0x53, 0x48, 0x83,
                                     0xEC, 0x38, 0xC5, 0xF8, 0x29, 0x74, 0x24, 0x20};

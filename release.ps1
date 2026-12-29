@@ -1,11 +1,11 @@
-# By BigDutchy. Builds Enemy Highlight and its download zip; with -Publish, creates the Codeberg release.
-#   .\release.ps1              build dist\EnemyHighlight-<version>.zip
-#   .\release.ps1 -Publish     also create the release and upload the zip (needs $env:CODEBERG_TOKEN)
+# By BigDutchy. Builds Highlight Aware Enemies and its download zip; with -Publish, creates the GitHub release.
+#   .\release.ps1              build dist\HighlightAwareEnemies-<version>.zip
+#   .\release.ps1 -Publish     also create the release and upload the zip (needs $env:GITHUB_TOKEN)
 # -Sdk points at VISE's sdk\include; without it, VISE v0.9.10 is fetched into .sdk\ once.
 param([switch]$Publish, [string]$Sdk)
 $ErrorActionPreference = 'Stop'
 Set-Location $PSScriptRoot
-$repo = 'https://codeberg.org/api/v1/repos/bigdutchy/hae'
+$repo = 'https://api.github.com/repos/big-dutchy/hae'
 
 $source = Get-Content source\highlight_walls.cpp -Raw
 if ($source -notmatch 'kVersion\[\] = "([\d.]+)"') { throw 'No kVersion in source\highlight_walls.cpp' }
@@ -35,7 +35,7 @@ Set-Content build\build.cmd $batch -Encoding ascii
 Push-Location build
 try { & cmd /c .\build.cmd; if ($LASTEXITCODE) { throw 'Build failed' } } finally { Pop-Location }
 
-$zip = "$PSScriptRoot\dist\EnemyHighlight-$version.zip"
+$zip = "$PSScriptRoot\dist\HighlightAwareEnemies-$version.zip"
 if (Test-Path $zip) { Remove-Item $zip }
 Add-Type -AssemblyName System.IO.Compression, System.IO.Compression.FileSystem
 $archive = [System.IO.Compression.ZipFile]::Open($zip, 'Create')
@@ -54,20 +54,25 @@ Write-Host "Built $zip"
 
 if (-not $Publish) { return }
 
-if (-not $env:CODEBERG_TOKEN) { throw 'Set $env:CODEBERG_TOKEN first' }
+if (-not $env:GITHUB_TOKEN) { throw 'Set $env:GITHUB_TOKEN first' }
 if ((git branch --show-current) -ne 'main') { throw 'Publish from main' }
 if (git status --porcelain) { throw 'Commit your changes first' }
+if ((git remote get-url origin) -notmatch 'github\.com/big-dutchy/hae') { throw 'origin is not the GitHub repository' }
 git fetch --quiet origin
+if ($LASTEXITCODE) { throw 'Could not fetch from GitHub' }
 if ((git rev-parse HEAD) -ne (git rev-parse origin/main)) { throw 'Local main and origin/main differ: push or pull first' }
 
-$headers = @{ Authorization = "token $env:CODEBERG_TOKEN" }
+[Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
+$headers = @{ Authorization = "Bearer $env:GITHUB_TOKEN"; Accept = 'application/vnd.github+json' }
 $body = @{
-    tag_name = $version; target_commitish = 'main'; name = "Enemy Highlight $version"
+    tag_name = $version; target_commitish = 'main'; name = "Highlight Aware Enemies $version"
     body = [string](Get-Content RELEASE_NOTES.md -Raw -Encoding UTF8); draft = $true
 } | ConvertTo-Json
 $release = Invoke-RestMethod "$repo/releases" -Method Post -Headers $headers -ContentType 'application/json; charset=utf-8' -Body ([Text.Encoding]::UTF8.GetBytes($body))
 # Stays a draft until the zip is really there.
-& curl.exe --silent --show-error --fail -H "Authorization: token $env:CODEBERG_TOKEN" -F "attachment=@$zip" "$repo/releases/$($release.id)/assets" | Out-Null
-if ($LASTEXITCODE) { throw "Upload failed. The draft release $version is still on Codeberg: delete it and retry." }
-Invoke-RestMethod "$repo/releases/$($release.id)" -Method Patch -Headers $headers -ContentType 'application/json' -Body '{"draft":false}' | Out-Null
-Write-Host "Published https://codeberg.org/bigdutchy/hae/releases/tag/$version"
+$upload = ($release.upload_url -replace '\{.*$', '') + "?name=$(Split-Path $zip -Leaf)"
+try {
+    Invoke-RestMethod $upload -Method Post -Headers $headers -ContentType 'application/zip' -InFile $zip | Out-Null
+} catch { throw "Upload failed. The draft release $version is still on GitHub: delete it and retry. $_" }
+$done = Invoke-RestMethod "$repo/releases/$($release.id)" -Method Patch -Headers $headers -ContentType 'application/json' -Body '{"draft":false}'
+Write-Host "Published $($done.html_url)"
