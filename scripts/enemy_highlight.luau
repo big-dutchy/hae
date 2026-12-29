@@ -3,7 +3,7 @@
 -- Switches: VISE menu (F4 or Insert) > Extensions > "Highlight Aware Enemies". Settings are remembered.
 -- Writes [highlight] lines to vise.log.
 local MenuBridge = require("menu_bridge")
-local VERSION = "1.0.1"
+local VERSION = "1.1.0"
 
 local WHO = { "active", "hostile", "everyone" }
 local WHO_NAMES = { active = "After you: red attacks, yellow looks", everyone = "Everyone", hostile = "Hostile only" }
@@ -24,21 +24,25 @@ local ONE_COLOUR = 2 ^ 3 + 2 ^ 4
 local COLOURS = { "orange", "red", "yellow", "green", "cyan", "blue", "purple", "pink", "white" }
 local COLOUR_CODES = { orange = "FF051AFF", red = "FF0000FF", yellow = "FF008CFF", blue = "FFFF5005",
     green = "FF05FF05", cyan = "FFFFC005", purple = "FFFF0560", pink = "FF6010FF", white = "FFFFFFFF" }
--- The mark: four mask channels, how much a wall hides the person (%g: 0.05 = clearly visible, 0.85 = barely, exactly 0 = not through
--- walls) and 1 to mark carried items too. Focus mode's own is 0.75, 0, 0.35, 0.
-local MARK = "0.75 0.35 0 0 %g 0"
-local MARK_LOOKS = "0.75 0 0 0.35 %g 0"
+-- The mark's four mask channels. Focus mode's own is 0.75, 0, 0.35, 0.
+local MARK = { 0.75, 0.35, 0, 0 }
+local MARK_LOOKS = { 0.75, 0, 0, 0.35 }
 local KEEP_SECONDS = 1 -- how long red or yellow stays after the last sign, so brief gaps do not flicker
 -- 100 is the most there is: the game's gain setting, its other layers and a mark of 1 changed nothing, four coats made it weaker.
 local STRENGTHS = { 100, 75, 50, 25 } -- percent, for the menu
 local EDGES = { "soft", "sharp" }
 local BLUR = { soft = 1, sharp = 0.1 } -- times the game's own blur
+-- How much a wall hides the person: 0.05 = clearly visible, 0.85 = barely, exactly 0 = not through walls.
 local HIDES = { [100] = 0.05, [75] = 0.25, [50] = 0.45, [25] = 0.65 }
 local SIGHT = { 0x34C53E77, 0x2B3FA955, 0x8133DE19 - 0x100000000 } -- head, chest and hip bones
 local BLOCKS = 1 + 2 + 16 -- what stops a line of sight: map, vehicles, objects
-local UNSEEN_SECONDS = 0.4 -- how long somebody must be out of sight before being shaded, so edges do not flicker
+local LINGERS = { 0, 0.5, 1, 1.5, 2, 3 } -- seconds somebody stays shaded after coming into view, so running between cover does not flicker
+local FADES = { 0, 0.25, 0.5, 1 } -- seconds the shading takes to go away; it always comes on at once
+local DOWN = { "half", "off" }
+local DOWN_NAMES = { half = "half shaded", off = "not shaded" }
 
-type Person = { ped: string, distance: number, why: string, seen_at: number, level: string?, level_at: number }
+type Person = { ped: string, distance: number, why: string, hidden_at: number, hidden: boolean, down: boolean, level: string?,
+    level_at: number }
 
 local function log(message: string)
     vise.log("[highlight] " .. message)
@@ -56,6 +60,9 @@ local range: number = saved("range", RANGES, 20)
 local colour: string = saved("colour", COLOURS, "orange")
 local edges: string = saved("edges", EDGES, "sharp")
 local strength: number = saved("strength_v2", STRENGTHS, 100)
+local linger: number = saved("linger", LINGERS, 1)
+local fade: number = saved("fade", FADES, 0.5)
+local down: string = saved("down", DOWN, "half")
 
 local people: { [string]: Person } = {}
 local known: { [string]: Person } = {} -- everyone checked in the last scan, shaded or not
@@ -74,6 +81,7 @@ vise.events.on("enemy_highlight:focus", function(active: any)
 end)
 local paused, resume_at = false, 0
 local stale: { [string]: boolean } = {} -- people we had marked when focus mode started
+local fading_until = 0 -- somebody's shading is still going away, so the effect must stay
 local playing = false -- whether we started the screen effect
 local check_at: number? = nil -- when to ask whether it runs; starting is queued, so not at once
 local fired: { [string]: number } = {}
@@ -135,26 +143,18 @@ local function hostile(ped: string, me: string): string?
 end
 
 -- "red" = attacking you, "yellow" = hostile and looking for you, nil = neither. Worked out from recorded fights.
--- Somebody can be "down" and still fight on.
--- Behaviour 7 runs on everybody knocked out or dead, for good, and in the recordings on nobody still fighting. The game may go on
--- calling them "in combat", and "incapacitated" ends after some seconds.
+-- The game's "incapacitated" is not used: some people it is said of fight on, minutes later.
+-- Behaviour 7 runs on everybody knocked out or dead. In the recordings nobody who had it ever fought, aimed or noticed anything again;
+-- it only stops while they are carried. The game may go on calling them "in combat".
 local function is_out(ped: string): boolean
     return ask("TASK::GET_IS_TASK_ACTIVE", "h,i32->b", ped, 7) == true
 end
-local fought: { [string]: boolean } = {} -- true: has fought the player, so stays yellow after giving up. false: has been down, never again
+local fought: { [string]: boolean } = {} -- has fought the player, so stays yellow after giving up
+local out: { [string]: boolean } = {} -- is out of the fight for good
+local shown: { [string]: string } = {} -- the last level of everybody who counted, for when they go down
 local function level_of(ped: string, me: string): string?
-    if is_out(ped) then
-        fought[ped] = false
-        return nil
-    end
     local fights = ask("PED::IS_PED_IN_COMBAT", "h,h->b", ped, me) == true
-    if ask("PED::IS_PED_INCAPACITATED", "h->b", ped) == true then
-        fought[ped] = false -- also while fighting: some go down first and stop fighting after
-        if not fights then
-            return nil
-        end
-    end
-    if fights and fought[ped] == nil then
+    if fights then
         fought[ped] = true
     end
     local aware = ask("PED::_ARE_PED_AWARE_OF_ENTITY", "h,h->b", ped, me) == true
@@ -169,7 +169,7 @@ local function level_of(ped: string, me: string): string?
         return "yellow"
     end
     -- The game's own note of who started a fight outlasts it, and a reload of this script.
-    if (feeling == 4 or feeling == 5) and fought[ped] ~= false
+    if (feeling == 4 or feeling == 5)
         and (fought[ped] or ask("PED::_DID_PED_INITIATE_COMBAT", "h->b", ped) == true) then
         return "yellow"
     end
@@ -178,33 +178,47 @@ end
 
 local function mark_for(p: Person): string
     local mark = if who == "active" and p.level == "yellow" then MARK_LOOKS else MARK
-    return string.format(mark, HIDES[strength])
+    local part, hides = 1, HIDES[strength]
+    if p.down and p.hidden then
+        hides = 1 - (1 - hides) / 2 -- behind something this is what sets how solid they look
+    elseif p.down then
+        part = 0.5
+    end
+    return string.format("%g %g %g %g %g 0", mark[1] * part, mark[2] * part, mark[3] * part, mark[4] * part, hides)
 end
 
--- The game keeps a mark until it is removed, so every change goes through here. nil = no mark.
--- Only on a change: the game fades the mark of anybody knocked out, so renewing it makes them flash. A new mark replaces the old.
-local function put(ped: string, mark: string?)
+-- Tells the plugin a mark and gives it to somebody. The plugin changes the mark of this one call; no native can.
+local function send(ped: string, mark: string, seconds: number)
+    vise.events.emit("enemy_highlight:arm", string.format("%s %g", mark, seconds))
+    ask("GRAPHICS::_ADD_ENTITY_TO_ENTITY_MASK_WITH_INTENSITY", "h,i32,f32->", ped, 0, 1.0)
+    vise.events.emit("enemy_highlight:arm", false)
+end
+
+-- A mark stays until it is removed, so every change goes through here. nil = no mark. The plugin fades to a weaker mark or none over
+-- `seconds`, and keeps the game from changing it meanwhile.
+local function put(ped: string, mark: string?, seconds: number)
     if applied[ped] == mark then
         return
     end
     if not mark then
         applied[ped] = nil
         if vise.native.handle_valid(ped) then
-            ask("GRAPHICS::_REMOVE_ENTITY_FROM_ENTITY_MASK", "h->", ped)
+            if plugin_runs() then
+                send(ped, "0 0 0 0 0 0", seconds)
+                fading_until = math.max(fading_until, vise.time.clock() + seconds)
+            else
+                ask("GRAPHICS::_REMOVE_ENTITY_FROM_ENTITY_MASK", "h->", ped)
+            end
         end
-    end
-    if mark then
-        -- The plugin changes the mark of this one call; no native can.
-        vise.events.emit("enemy_highlight:arm", mark)
-        ask("GRAPHICS::_ADD_ENTITY_TO_ENTITY_MASK_WITH_INTENSITY", "h,i32,f32->", ped, 0, 1.0)
-        vise.events.emit("enemy_highlight:arm", false)
+    else
+        send(ped, mark, seconds)
         applied[ped] = mark
     end
 end
 
 local function set_mask(want: boolean)
-    -- Only while somebody is marked, and never without the plugin: focus mode's whole tint would show.
-    local wanted = want and plugin_runs() and next(applied) ~= nil
+    -- Only while somebody is marked or still fading, and never without the plugin: focus mode's whole tint would show.
+    local wanted = want and plugin_runs() and (next(applied) ~= nil or vise.time.clock() < fading_until)
     -- Before the effect starts, and every scan so a reloaded plugin catches up.
     -- Layers, blur, then the colours of overlays 0, 1, 4, 5 and 6.
     local paint: any = false
@@ -236,12 +250,13 @@ local function unmark()
         table.insert(peds, ped)
     end
     for _, ped in peds do
-        put(ped, nil)
+        put(ped, nil, 0)
     end
 end
 
 local function clear()
     unmark()
+    fading_until = 0
     set_mask(false)
     people, known = {}, {}
 end
@@ -276,6 +291,7 @@ local function wait_for_focus(): boolean
                 stale[ped] = true
             end
             applied, people, known, playing, check_at = {}, {}, {}, false, nil
+            fading_until = 0
             set_mask(false)
             log("paused for focus mode")
         end
@@ -305,7 +321,7 @@ local function scan(me: string)
     end
     local found: { Person } = {}
     for _, ped in peds_near(x, y, z, range + LEAVE) do
-        if ped == me or ask("PED::IS_PED_DEAD_OR_DYING", "h,b->b", ped, true) == true then
+        if ped == me then
             continue
         end
         local px, py, pz = ask("ENTITY::GET_ENTITY_COORDS", "h,b->v3", ped, true)
@@ -319,10 +335,20 @@ local function scan(me: string)
         end
         local why: string? = nil
         local level, level_at = nil :: string?, -math.huge
-        if who == "active" then
+        if ask("PED::IS_PED_DEAD_OR_DYING", "h,b->b", ped, true) == true or is_out(ped) then
+            out[ped] = true
+        elseif out[ped] and level_of(ped, me) == "red" then
+            out[ped] = nil -- never seen, but somebody attacking must not look harmless
+        end
+        if out[ped] then
+            -- Only those who counted before they went down, in the colour they had.
+            level = shown[ped]
+            if down == "off" or not level then
+                continue
+            end
+        elseif who == "active" then
             level, level_at = level_of(ped, me), vise.time.clock()
-            if old and old.level and level ~= "red" and level ~= old.level and level_at - old.level_at < KEEP_SECONDS
-                and not is_out(ped) and (level or ask("PED::IS_PED_INCAPACITATED", "h->b", ped) ~= true) then
+            if old and old.level and level ~= "red" and level ~= old.level and level_at - old.level_at < KEEP_SECONDS then
                 level, level_at = old.level, old.level_at
             end
             if not level then
@@ -331,31 +357,36 @@ local function scan(me: string)
             why = level
         elseif who == "hostile" then
             why = hostile(ped, me)
-            -- The other reasons outlast the fight.
-            if not why or is_out(ped) or why ~= "combat" and ask("PED::IS_PED_INCAPACITATED", "h->b", ped) == true then
+            if not why then
                 continue
             end
         end
+        if not out[ped] then
+            shown[ped] = level or "red"
+        end
         table.insert(found, { ped = ped, distance = distance, why = why or "-",
-            seen_at = if old then old.seen_at else -math.huge, level = level, level_at = level_at })
+            hidden_at = if old then old.hidden_at else -math.huge, hidden = true, down = out[ped] == true, level = level, level_at = level_at })
     end
     table.sort(found, function(a, b)
+        if a.down ~= b.down then
+            return b.down -- bodies never take the place of somebody standing
+        end
         return a.distance < b.distance
     end)
     known = {}
     local next_people: { [string]: Person } = {}
-    local cx, cy, cz = nil, nil, nil
-    if show == "hidden" then
-        cx, cy, cz = ask("CAMERA::GET_FINAL_RENDERED_CAM_COORD", "->v3")
-    end
+    local cx, cy, cz = ask("CAMERA::GET_FINAL_RENDERED_CAM_COORD", "->v3")
     local shaded, now = 0, vise.time.clock()
     for i = 1, math.min(#found, MAX_CHECKED) do
         local p = found[i]
         known[p.ped] = p
-        if cx and in_sight(cx, cy, cz, p.ped, me) then
-            p.seen_at = now
+        if cx and (show == "hidden" or p.down) then
+            p.hidden = not in_sight(cx, cy, cz, p.ped, me)
         end
-        if shaded < MAX_PEOPLE and now - p.seen_at >= UNSEEN_SECONDS then
+        if p.hidden or show == "all" then
+            p.hidden_at = now
+        end
+        if shaded < MAX_PEOPLE and now - p.hidden_at <= linger then
             next_people[p.ped] = p
             shaded += 1
         end
@@ -368,14 +399,16 @@ local function scan(me: string)
         end
     end
     for _, ped in gone do
-        put(ped, nil)
+        put(ped, nil, fade)
     end
     for ped, p in next_people do
-        put(ped, if plugin_runs() then mark_for(p) else nil) -- marked without the plugin, they would keep the wrong mark
+        put(ped, if plugin_runs() then mark_for(p) else nil, fade) -- marked without the plugin, they would keep the wrong mark
     end
-    for ped in table.clone(fought) do
-        if not vise.native.handle_valid(ped) then
-            fought[ped] = nil
+    for _, list in { fought :: any, out :: any, shown :: any } do
+        for ped in table.clone(list) do
+            if not vise.native.handle_valid(ped) then
+                list[ped] = nil
+            end
         end
     end
     set_mask(true)
@@ -425,6 +458,14 @@ cycle("strength_v2", STRENGTHS, function() return strength end, function(v) stre
     function(v) return "Strength: " .. v .. "%" end, "How solid people behind walls look; those in plain sight stay solid")
 cycle("edges", EDGES, function() return edges end, function(v) edges = v end,
     function(v) return "Edges: " .. v end, "How blurred people behind walls are")
+cycle("linger", LINGERS, function() return linger end, function(v) linger = v end,
+    function(v) return if v == 0 then "Stay on in view: off" else string.format("Stay on in view: %g s", v) end,
+    "How long somebody stays shaded after coming out of cover")
+cycle("fade", FADES, function() return fade end, function(v) fade = v end,
+    function(v) return if v == 0 then "Fade out: off" else string.format("Fade out: %g s", v) end,
+    "How long the shading takes to go away; it always comes on at once")
+cycle("down", DOWN, function() return down end, function(v) down = v end,
+    function(v) return "Enemies out for good: " .. DOWN_NAMES[v] end, "Dead or knocked out, so they won't get up again")
 page:add_action("status", "Status: starting", "Needs both files of the mod and game build 1.0.2.1")
 if not bridge:sync(true) then
     log("menu page was not accepted")

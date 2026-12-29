@@ -2,7 +2,7 @@
 # Highlight Aware Enemies (GTA VI)
 
 **See enemies through walls, with the look of the game's own focus mode and without its screen tint.**
-Red is attacking you, yellow is hostile and looking for you. People who are down are left alone.
+Red is attacking you, yellow is hostile and looking for you. Enemies who are out for good fade to half.
 
 ## Requirements
 - **You need [VISE](https://github.com/letilav0/VISE)**, with its menu (tested with 1.2.1)
@@ -25,6 +25,9 @@ Open the VISE menu (F4 or Insert), then **Extensions > Highlight Aware Enemies**
 | Colour | Nine colours, for "Hostile only" and "Everyone" |
 | Strength | How solid people behind walls look: 25 to **100%** |
 | Edges | **Sharp** or soft |
+| Stay on in view | How long somebody stays shaded after coming out of cover: off to 3 s (**1 s**) |
+| Fade out | How long the shading takes to go away: off, 0.25, **0.5** or 1 s. It always comes on at once |
+| Enemies out for good | Dead or knocked out: **half shaded** or not shaded |
 | Status | `working` means both files are running |
 
 ## Good to know

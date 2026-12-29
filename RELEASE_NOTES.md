@@ -1,12 +1,9 @@
-**Now called Highlight Aware Enemies.** The mod works as before; only the name has changed.
+**Calmer highlights: no more quick on and off when enemies run between cover.**
 
-**See enemies through walls, with the look of the game's own focus mode and without its screen tint.**
-
-## What's in it
-- **Red** is attacking you, **yellow** is hostile and looking for you
-- Shows only people you can't see, or everyone in range
-- Range, colour, strength and edges in the VISE menu under **Extensions > Highlight Aware Enemies**
-- Steps aside while you use focus mode
+## New
+- **Stay on in view:** enemies stay shaded for a moment after coming out of cover (1 second, adjustable)
+- **Fade out:** the shading now fades away instead of switching off (can be turned off)
+- **Enemies out for good:** dead or knocked out enemies are half shaded, or not shaded if you prefer
 
 ## Install
 You need **VISE** (tested with 1.2.1) and GTA VI PC build 1.0.2.1.

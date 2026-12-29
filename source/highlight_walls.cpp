@@ -9,14 +9,17 @@
 #include <atomic>
 #include <cstdint>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <intrin.h>
 #include <mutex>
 #include <unordered_map>
+#include <utility>
+#include <vector>
 
 namespace {
 
-constexpr char kVersion[] = "1.0.1"; // the same as VERSION in enemy_highlight.luau; release.ps1 checks
+constexpr char kVersion[] = "1.1.0"; // the same as VERSION in enemy_highlight.luau; release.ps1 checks
 constexpr uint64_t kTagger = 0x32A77F0;
 constexpr uint8_t kTaggerStart[] = {0x41, 0x57, 0x41, 0x56, 0x56, 0x57, 0x55, 0x53, 0x48, 0x83,
                                     0xEC, 0x38, 0xC5, 0xF8, 0x29, 0x74, 0x24, 0x20};
@@ -72,7 +75,7 @@ bool g_switched = false; // script thread only
 std::atomic<bool> g_armed{false};
 // Written and read on the script thread, around one native call.
 float g_mask[4] = {};
-float g_strength = 0.f;
+float g_strength = 0.f, g_fade = 0.f;
 bool g_items = false; // also mark what the person carries
 std::atomic<uint32_t> g_raised{0};
 uint32_t g_reported = 0;
@@ -97,6 +100,17 @@ std::atomic<bool> g_clearing{false};
 uint64_t g_base = 0;
 uint32_t g_sweep_kind = 0, g_sweep_at = 0;
 
+// People the script has marked. Their mark is ours alone: the game's own changes to it are dropped (it wipes the mark of anybody
+// knocked out), except in focus mode. A mark that gets weaker does so over the seconds the script asks for; a stronger one is instant.
+struct Held {
+    uint32_t use;
+    float now[4], target[4], step[4]; // step = change per second, 0 = there
+    float strength;
+    bool items;
+};
+std::mutex g_held_lock; // changed on the script thread only
+std::unordered_map<uint8_t*, Held> g_held;
+
 template <class T> T at(const uint8_t* p, size_t offset) {
     T value;
     std::memcpy(&value, p + offset, sizeof value);
@@ -105,11 +119,11 @@ template <class T> T at(const uint8_t* p, size_t offset) {
 
 const uint8_t* pool_of(uint8_t kind) { return *reinterpret_cast<const uint8_t* const*>(g_base + kPools + 8 * kind); }
 
-// Changes when the entity's place is given to another one.
+// Changes when the entity's place is given to another one. Only the bits the game itself puts in its references to entities.
 uint32_t use_of(const uint8_t* entity) {
     const uint8_t* pool = pool_of(entity[0x30]);
     const auto index = static_cast<uint64_t>(entity - at<const uint8_t*>(pool, 0)) / at<uint32_t>(pool, 8);
-    return at<const uint32_t*>(pool, 0x28)[index];
+    return at<const uint32_t*>(pool, 0x28)[index] & 0x07FE0000;
 }
 
 // What the renderer reads the mark from, or null.
@@ -173,6 +187,85 @@ void give_marks_back() {
     g_sweep_kind = g_sweep_at = 0;
 }
 
+void show(uint8_t* entity, const Held& h) {
+    alignas(16) const float mask[8] = {h.now[0], h.now[1], h.now[2], h.now[3]}; // two more channels stay 0
+    if (h.items) g_original(entity, mask, h.strength, 1, 1, 1, nullptr);
+    else g_original(entity, mask, h.strength, 0, 0, 1, nullptr);
+}
+
+bool empty(const float* mask) { return mask[0] == 0.f && mask[1] == 0.f && mask[2] == 0.f && mask[3] == 0.f; }
+
+// Script thread. Gives somebody the mark the script asked for; an empty one takes it away.
+void hold(uint8_t* entity) {
+    Held h{};
+    {
+        const std::lock_guard lock(g_held_lock);
+        const auto old = g_held.find(entity);
+        if (old != g_held.end() && old->second.use == use_of(entity)) h = old->second;
+    }
+    h.use = use_of(entity);
+    bool weaker = g_fade > 0.f;
+    for (int i = 0; i < 4; ++i) weaker = weaker && g_mask[i] <= h.now[i];
+    const bool gone = empty(g_mask);
+    for (int i = 0; i < 4; ++i) {
+        h.target[i] = g_mask[i];
+        h.step[i] = weaker ? (h.now[i] - g_mask[i]) / g_fade : 0.f;
+        if (!weaker) h.now[i] = g_mask[i];
+    }
+    if (!gone || empty(h.now)) h.strength = gone ? 0.f : g_strength; // somebody fading out keeps theirs
+    h.items = g_items;
+    {
+        const std::lock_guard lock(g_held_lock);
+        if (empty(h.now)) g_held.erase(entity);
+        else g_held.insert_or_assign(entity, h);
+    }
+    show(entity, h);
+}
+
+// Script thread, every tick: moves the fades on, and puts back a mark that was changed or could not be set earlier.
+void tend_people(float dt) {
+    std::vector<std::pair<uint8_t*, Held>> write;
+    {
+        const std::lock_guard lock(g_held_lock);
+        for (auto it = g_held.begin(); it != g_held.end();) {
+            auto& [entity, h] = *it;
+            if (use_of(entity) != h.use) { // the person is gone
+                it = g_held.erase(it);
+                continue;
+            }
+            bool changed = false;
+            for (int i = 0; i < 4; ++i) {
+                if (h.step[i] == 0.f) continue;
+                h.now[i] -= h.step[i] * dt;
+                if (h.now[i] <= h.target[i]) h.now[i] = h.target[i], h.step[i] = 0.f;
+                changed = true;
+            }
+            const uint8_t* data = draw_data(entity);
+            if (data && !changed) {
+                for (int i = 0; i < 4; ++i) changed = changed || std::abs(data[0x30 + i] - static_cast<int>(h.now[i] * 255.f)) > 1;
+                changed = changed || std::abs(data[0x26] - static_cast<int>(h.strength * 255.f)) > 1;
+            }
+            const bool done = empty(h.now);
+            if (done) h.strength = 0.f;
+            if (changed || done) write.emplace_back(entity, h);
+            it = done ? g_held.erase(it) : std::next(it);
+        }
+    }
+    for (const auto& [entity, h] : write) show(entity, h);
+}
+
+// Script thread. Lets go of everybody; focus mode takes the marks over, otherwise they are taken off.
+void release_people(bool wipe) {
+    std::unordered_map<uint8_t*, Held> held;
+    {
+        const std::lock_guard lock(g_held_lock);
+        held.swap(g_held);
+    }
+    if (!wipe) return;
+    for (const auto& [entity, h] : held)
+        if (use_of(entity) == h.use) show(entity, Held{h.use, {}, {}, {}, 0.f, h.items});
+}
+
 vise_str_view_t view(const char* text) { return vise_str_view_t{text, std::strlen(text)}; }
 
 void log_line(const char* text) {
@@ -181,17 +274,21 @@ void log_line(const char* text) {
     g_host->log(g_host->ctx, VISE_LOG_INFO, view(line));
 }
 
-// Runs on game threads, outside VISE's fault guard: only atomics, the list of kept marks and the original here.
+// Runs on game threads, outside VISE's fault guard: only atomics, the two lists of marks and the original here.
 void on_tag(void* entity, const float* mask, float strength, uint8_t attached, uint8_t a, uint8_t b, void* filter) {
     if (g_armed.load(std::memory_order_relaxed) &&
         reinterpret_cast<uint64_t>(_ReturnAddress()) == g_native_return) {
-        alignas(16) const float ours[8] = {g_mask[0], g_mask[1], g_mask[2], g_mask[3]}; // two more channels stay 0
+        if (!entity) return;
         g_raised.fetch_add(1, std::memory_order_relaxed);
-        if (g_items) g_original(entity, ours, g_strength, attached, a, b, filter);
-        else g_original(entity, ours, g_strength, 0, 0, 1, nullptr);
+        hold(static_cast<uint8_t*>(entity));
         return;
     }
     auto* object = static_cast<uint8_t*>(entity);
+    if (object && object[0x30] == kPerson && g_users && !(*g_users & 1)) {
+        const std::lock_guard lock(g_held_lock);
+        const auto held = g_held.find(object);
+        if (held != g_held.end() && held->second.use == use_of(object)) return;
+    }
     if (g_clearing && object && object[0x30] != kPerson) {
         bool any = false;
         for (int i = 0; i < 6; ++i) any = any || mask[i] != 0.f;
@@ -284,18 +381,20 @@ void VISE_CALL on_layers(void*, vise_str_view_t, vise_str_view_t payload) {
     }
 }
 
-// The script sends four channels, the strength and whether to mark carried items ("0.75 0 0.35 0 0.85 0") just before it
-// tags somebody, and false straight after.
+// The script sends four channels, the strength, whether to mark carried items and the seconds a weaker mark takes to get
+// there ("0.75 0 0.35 0 0.85 0 0.5") just before it tags somebody, and false straight after.
 void VISE_CALL on_event(void*, vise_str_view_t, vise_str_view_t payload) {
     char text[64] = {};
     if (payload.len < sizeof text) std::memcpy(text, payload.data, payload.len);
-    float m[6] = {};
-    bool good = std::sscanf(text, "\"%f %f %f %f %f %f\"", &m[0], &m[1], &m[2], &m[3], &m[4], &m[5]) == 6;
+    float m[6] = {}, fade = 0.f;
+    bool good = std::sscanf(text, "\"%f %f %f %f %f %f %f\"", &m[0], &m[1], &m[2], &m[3], &m[4], &m[5], &fade) == 7;
     for (float v : m) good = good && v >= 0.f && v <= 1.f;
+    good = good && fade >= 0.f && fade <= 5.f;
     if (good) {
         std::memcpy(g_mask, m, sizeof g_mask);
         g_strength = m[4];
         g_items = m[5] != 0.f;
+        g_fade = fade;
     }
     g_armed = good;
 }
@@ -312,16 +411,21 @@ void VISE_CALL on_switch(void*, vise_str_view_t, vise_str_view_t payload) {
 
 // Tells the script that the plugin is there, and how many tags it has raised.
 void VISE_CALL on_tick(void*, double dt) {
-    if (g_release > 0.0 && (g_release -= dt) <= 0.0) g_layers = 0;
+    if (g_release > 0.0 && (g_release -= dt) <= 0.0) {
+        g_layers = 0;
+        release_people(true);
+    }
     // Focus mode plays the same effect and marks the same people, and ends both for us too, so the script has to step aside.
     if (g_users) {
         const int focus = *g_users & 1;
         if (focus != g_focus) {
             g_focus = focus;
+            if (focus) release_people(false);
             g_host->emit_event(g_host->ctx, view("enemy_highlight:focus"), view(focus ? "true" : "false"),
                                VISE_EVENT_EMIT_EXCLUDE_SELF);
         }
     }
+    tend_people(static_cast<float>(dt));
     const bool clear = g_layers && g_users && !(*g_users & 1);
     if (clear) {
         g_clearing = true;
@@ -423,6 +527,7 @@ VISE_PLUGIN_ENTRY(const vise_host_api_v1* host, vise_plugin_info_v1* info) {
 VISE_PLUGIN_SHUTDOWN(const vise_host_api_v1*) {
     g_original = reinterpret_cast<Tagger*>(g_base + kTagger);
     if (g_clearing) give_marks_back();
+    release_people(false); // the marks stay for the next version of the plugin
     g_armed = false;
     g_layers = 0;
     for (auto& colour : g_colours) colour = 0;
