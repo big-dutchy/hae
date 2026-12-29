@@ -3,7 +3,7 @@
 -- Switches: VISE menu (F4 or Insert) > Extensions > "Highlight Aware Enemies". Settings are remembered.
 -- Writes [highlight] lines to vise.log.
 local MenuBridge = require("menu_bridge")
-local VERSION = "1.1.0"
+local VERSION = "1.1.1"
 
 local WHO = { "active", "hostile", "everyone" }
 local WHO_NAMES = { active = "After you: red attacks, yellow looks", everyone = "Everyone", hostile = "Hostile only" }
@@ -40,8 +40,7 @@ local FOCUS_WAIT = 0.3 -- seconds between the end of focus mode and our shading 
 local RECHECK = 0.3 -- seconds between checks that the game has not stopped our effect, as the end of focus mode can
 local LINGERS = { 0, 0.5, 1, 1.5, 2, 3 } -- seconds somebody stays shaded after coming into view, so running between cover does not flicker
 local FADES = { 0, 0.25, 0.5, 1 } -- seconds the shading takes to go away; it always comes on at once
-local DOWN = { "half", "off" }
-local DOWN_NAMES = { half = "half shaded", off = "not shaded" }
+local DOWN_PART = 0.25 -- how much of the shading downed enemies get, when they are shown at all
 
 type Person = { ped: string, distance: number, why: string, hidden_at: number, hidden: boolean, down: boolean, level: string?,
     level_at: number }
@@ -64,7 +63,7 @@ local edges: string = saved("edges", EDGES, "sharp")
 local strength: number = saved("strength_v2", STRENGTHS, 100)
 local linger: number = saved("linger", LINGERS, 0.5)
 local fade: number = saved("fade", FADES, 0.25)
-local down: string = saved("down", DOWN, "half")
+local show_down = vise.storage.get("show_down") == true
 
 local people: { [string]: Person } = {}
 local known: { [string]: Person } = {} -- everyone checked in the last scan, shaded or not
@@ -182,9 +181,9 @@ local function mark_for(p: Person): string
     local mark = if who == "active" and p.level == "yellow" then MARK_LOOKS else MARK
     local part, hides = 1, HIDES[strength]
     if p.down and p.hidden then
-        hides = 1 - (1 - hides) / 2 -- behind something this is what sets how solid they look
+        hides = 1 - (1 - hides) * DOWN_PART -- behind something this is what sets how solid they look
     elseif p.down then
-        part = 0.5
+        part = DOWN_PART
     end
     return string.format("%g %g %g %g %g 0", mark[1] * part, mark[2] * part, mark[3] * part, mark[4] * part, hides)
 end
@@ -345,7 +344,7 @@ local function scan(me: string)
         if out[ped] then
             -- Only those who counted before they went down, in the colour they had.
             level = shown[ped]
-            if down == "off" or not level then
+            if not show_down or not level then
                 continue
             end
         elseif who == "active" then
@@ -466,8 +465,11 @@ cycle("linger", LINGERS, function() return linger end, function(v) linger = v en
 cycle("fade", FADES, function() return fade end, function(v) fade = v end,
     function(v) return if v == 0 then "Fade out: off" else string.format("Fade out: %g s", v) end,
     "How long the shading takes to go away; it always comes on at once")
-cycle("down", DOWN, function() return down end, function(v) down = v end,
-    function(v) return "Enemies out for good: " .. DOWN_NAMES[v] end, "Dead or knocked out, so they won't get up again")
+page:add_toggle("show_down", "Still show downed enemies", "Faint shading on enemies who are dead or knocked out", show_down, function(value)
+    show_down = value
+    set("show_down", value)
+    scan_wait = 0
+end)
 page:add_action("status", "Status: starting", "Needs both files of the mod and game build 1.0.2.1")
 if not bridge:sync(true) then
     log("menu page was not accepted")
