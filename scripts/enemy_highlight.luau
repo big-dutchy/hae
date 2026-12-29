@@ -3,7 +3,7 @@
 -- Switches: VISE menu (F4 or Insert) > Extensions > "Highlight Aware Enemies". Settings are remembered.
 -- Writes [highlight] lines to vise.log.
 local MenuBridge = require("menu_bridge")
-local VERSION = "1.1.1"
+local VERSION = "1.1.2"
 
 local WHO = { "active", "hostile", "everyone" }
 local WHO_NAMES = { active = "After you: red attacks, yellow looks", everyone = "Everyone", hostile = "Hostile only" }
@@ -150,6 +150,12 @@ end
 -- it only stops while they are carried. The game may go on calling them "in combat".
 local function is_out(ped: string): boolean
     return ask("TASK::GET_IS_TASK_ACTIVE", "h,i32->b", ped, 7) == true
+end
+-- Behaviour 105 runs on people lying badly wounded but awake, from the fall until they are knocked out.
+-- "Downed motion" covers only the first seconds of that.
+local function is_wounded(ped: string): boolean
+    return ask("TASK::GET_IS_TASK_ACTIVE", "h,i32->b", ped, 105) == true
+        or ask("PED::_IN_DOWNED_MOTION_STATE", "h->b", ped) == true
 end
 local fought: { [string]: boolean } = {} -- has fought the player, so stays yellow after giving up
 local out: { [string]: boolean } = {} -- is out of the fight for good
@@ -348,7 +354,7 @@ local function scan(me: string)
             if old and old.level and level ~= "red" and level ~= old.level and level_at - old.level_at < KEEP_SECONDS then
                 level, level_at = old.level, old.level_at
             end
-            downed = ask("PED::_IN_DOWNED_MOTION_STATE", "h->b", ped) == true
+            downed = is_wounded(ped)
                 or level ~= "red" and ask("PED::IS_PED_INCAPACITATED", "h->b", ped) == true
         end
         if downed then

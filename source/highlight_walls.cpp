@@ -19,7 +19,7 @@
 
 namespace {
 
-constexpr char kVersion[] = "1.1.1"; // the same as VERSION in enemy_highlight.luau; release.ps1 checks
+constexpr char kVersion[] = "1.1.2"; // the same as VERSION in enemy_highlight.luau; release.ps1 checks
 constexpr uint64_t kTagger = 0x32A77F0;
 constexpr uint8_t kTaggerStart[] = {0x41, 0x57, 0x41, 0x56, 0x56, 0x57, 0x55, 0x53, 0x48, 0x83,
                                     0xEC, 0x38, 0xC5, 0xF8, 0x29, 0x74, 0x24, 0x20};

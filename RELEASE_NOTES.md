@@ -1,8 +1,8 @@
-**Downed enemies are no longer shaded, so only the ones who still matter stand out.**
+**Fixes wounded enemies on the floor still being shaded.**
 
-## Changed
-- **Downed enemies:** enemies who are dead, knocked out or lying wounded are not shaded any more. If one gets back up, so does the shading
-- **Still show downed enemies:** new switch, off by default, that gives them a faint shading. It replaces "Enemies out for good"
+## Fixed
+- **Wounded enemies:** somebody lying badly wounded, but still awake, kept the shading until they passed out. Now it goes when they go down, as 1.1.1 was meant to do
+- **Still show downed enemies** covers them too, for anyone who switches it on
 
 ## Install
 You need **VISE** (tested with 1.2.1) and GTA VI PC build 1.0.2.1.
