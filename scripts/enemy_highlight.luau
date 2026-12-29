@@ -36,6 +36,8 @@ local BLUR = { soft = 1, sharp = 0.1 } -- times the game's own blur
 local HIDES = { [100] = 0.05, [75] = 0.25, [50] = 0.45, [25] = 0.65 }
 local SIGHT = { 0x34C53E77, 0x2B3FA955, 0x8133DE19 - 0x100000000 } -- head, chest and hip bones
 local BLOCKS = 1 + 2 + 16 -- what stops a line of sight: map, vehicles, objects
+local FOCUS_WAIT = 0.3 -- seconds between the end of focus mode and our shading coming back
+local RECHECK = 0.3 -- seconds between checks that the game has not stopped our effect, as the end of focus mode can
 local LINGERS = { 0, 0.5, 1, 1.5, 2, 3 } -- seconds somebody stays shaded after coming into view, so running between cover does not flicker
 local FADES = { 0, 0.25, 0.5, 1 } -- seconds the shading takes to go away; it always comes on at once
 local DOWN = { "half", "off" }
@@ -231,10 +233,10 @@ local function set_mask(want: boolean)
     if wanted ~= playing then
         playing = wanted
         ask(if wanted then "GRAPHICS::_PLAY_ANIMPOSTFX_STACKHASH" else "GRAPHICS::_STOP_ANIMPOSTFX_STACKHASH", "u32->", EFFECT)
-        check_at = if wanted then vise.time.clock() + 1 else nil
+        check_at = if wanted then vise.time.clock() + RECHECK else nil
     end
     if check_at and playing and vise.time.clock() >= check_at then
-        check_at = vise.time.clock() + 1
+        check_at = vise.time.clock() + RECHECK
         if ask("GRAPHICS::_IS_ANIMPOSTFX_STACKHASH_PLAYING", "u32->b", EFFECT) == false then
             log("the game stopped the effect, starting again")
             playing, wanted = false, false -- the next scan starts it
@@ -295,7 +297,7 @@ local function wait_for_focus(): boolean
             set_mask(false)
             log("paused for focus mode")
         end
-        resume_at = vise.time.clock() + 1 -- its effect needs a moment to fade
+        resume_at = vise.time.clock() + FOCUS_WAIT
         return true
     end
     if not paused then

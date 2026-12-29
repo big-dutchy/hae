@@ -31,7 +31,7 @@ Open the VISE menu (F4 or Insert), then **Extensions > Highlight Aware Enemies**
 | Status | `working` means both files are running |
 
 ## Good to know
-- It steps aside while you use focus mode, and comes back about a second after.
+- It steps aside while you use focus mode, and comes back right after.
 - At most 16 people are highlighted at once, the nearest first.
 - While somebody is highlighted, usable objects lose the game's own mark, so doors don't cut people out. They get it back afterwards.
 
