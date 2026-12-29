@@ -144,7 +144,8 @@ local function hostile(ped: string, me: string): string?
 end
 
 -- "red" = attacking you, "yellow" = hostile and looking for you, nil = neither. Worked out from recorded fights.
--- The game's "incapacitated" is not used: some people it is said of fight on, minutes later.
+-- Wounded people lying on the ground are "downed", awake or not. They can get up, so it only counts while it lasts.
+-- Some people the game calls "incapacitated" fight on, minutes later. So it only counts for as long as they do not notice you.
 -- Behaviour 7 runs on everybody knocked out or dead. In the recordings nobody who had it ever fought, aimed or noticed anything again;
 -- it only stops while they are carried. The game may go on calling them "in combat".
 local function is_out(ped: string): boolean
@@ -341,17 +342,22 @@ local function scan(me: string)
         elseif out[ped] and level_of(ped, me) == "red" then
             out[ped] = nil -- never seen, but somebody attacking must not look harmless
         end
-        if out[ped] then
-            -- Only those who counted before they went down, in the colour they had.
-            level = shown[ped]
-            if not show_down or not level then
-                continue
-            end
-        elseif who == "active" then
+        local downed = out[ped] == true
+        if not downed then
             level, level_at = level_of(ped, me), vise.time.clock()
             if old and old.level and level ~= "red" and level ~= old.level and level_at - old.level_at < KEEP_SECONDS then
                 level, level_at = old.level, old.level_at
             end
+            downed = ask("PED::_IN_DOWNED_MOTION_STATE", "h->b", ped) == true
+                or level ~= "red" and ask("PED::IS_PED_INCAPACITATED", "h->b", ped) == true
+        end
+        if downed then
+            -- Only those who counted before they went down, in the colour they had.
+            level, level_at = shown[ped], -math.huge
+            if not show_down or not level then
+                continue
+            end
+        elseif who == "active" then
             if not level then
                 continue
             end
@@ -362,11 +368,11 @@ local function scan(me: string)
                 continue
             end
         end
-        if not out[ped] then
+        if not downed then
             shown[ped] = level or "red"
         end
         table.insert(found, { ped = ped, distance = distance, why = why or "-",
-            hidden_at = if old then old.hidden_at else -math.huge, hidden = true, down = out[ped] == true, level = level, level_at = level_at })
+            hidden_at = if old then old.hidden_at else -math.huge, hidden = true, down = downed, level = level, level_at = level_at })
     end
     table.sort(found, function(a, b)
         if a.down ~= b.down then
@@ -465,7 +471,7 @@ cycle("linger", LINGERS, function() return linger end, function(v) linger = v en
 cycle("fade", FADES, function() return fade end, function(v) fade = v end,
     function(v) return if v == 0 then "Fade out: off" else string.format("Fade out: %g s", v) end,
     "How long the shading takes to go away; it always comes on at once")
-page:add_toggle("show_down", "Still show downed enemies", "Faint shading on enemies who are dead or knocked out", show_down, function(value)
+page:add_toggle("show_down", "Still show downed enemies", "Faint shading on enemies who are dead, knocked out or lying wounded", show_down, function(value)
     show_down = value
     set("show_down", value)
     scan_wait = 0

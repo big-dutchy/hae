@@ -1,7 +1,7 @@
 **Downed enemies are no longer shaded, so only the ones who still matter stand out.**
 
 ## Changed
-- **Downed enemies:** dead or knocked out enemies are not shaded any more
+- **Downed enemies:** enemies who are dead, knocked out or lying wounded are not shaded any more. If one gets back up, so does the shading
 - **Still show downed enemies:** new switch, off by default, that gives them a faint shading. It replaces "Enemies out for good"
 
 ## Install
